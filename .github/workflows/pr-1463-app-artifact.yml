@@ -33,7 +33,30 @@ jobs:
           xcodebuild -version
           sw_vers -productVersion
 
+      - name: Download the existing slim build of this commit
+        id: slim
+        if: env.SOURCE_SHA == 'd46305e850171db4fe545d92931f32a7341ace14'
+        uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          github-token: ${{ github.token }}
+          run-id: 49469067797
+          artifact-ids: 16847910541
+          path: ${{ runner.temp }}/slim-easydict
+          skip-decompress: true
+
+      - name: Verify and unpack the slim build
+        if: steps.slim.outcome == 'success'
+        run: |
+          archive="$RUNNER_TEMP/slim-easydict/Easydict-PR-1463-d46305e8-Release-arm64-stripped.zip"
+          printf '8a2d061e0321c0b8da4360b13ad931f1583b1ddfa940c4265709d7347536f34b  %s\n' "$archive" | shasum -a 256 -c -
+          directory="$RUNNER_TEMP/reuse-release"
+          mkdir -p "$directory"
+          ditto -x -k "$archive" "$directory"
+          printf 'BUILT_APP=%s\n' "$directory/Easydict-PR-1463.app" >> "$GITHUB_ENV"
+
       - name: Build the ad-hoc signed Release app
+        if: steps.slim.outcome != 'success'
         run: |
           signing_config="$RUNNER_TEMP/EasydictPersonalSigning.xcconfig"
           cat > "$signing_config" <<'XCCONFIG'
@@ -60,12 +83,13 @@ jobs:
             EASYDICT_RELEASE_PACKAGING=YES \
             EASYDICT_SKIP_SENTRY_UPLOAD=YES \
             ENABLE_DEBUG_DYLIB=NO
+          printf 'BUILT_APP=%s\n' "$RUNNER_TEMP/EasydictBuild/Build/Products/Release/Easydict.app" >> "$GITHUB_ENV"
 
       - name: Package and verify the app
         run: |
           app="$RUNNER_TEMP/$APP_BUNDLE"
           archive="$RUNNER_TEMP/$PACKAGE_NAME"
-          ditto "$RUNNER_TEMP/EasydictBuild/Build/Products/Release/Easydict.app" "$app"
+          ditto "$BUILT_APP" "$app"
           plist="$app/Contents/Info.plist"
           /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $BUNDLE_ID" "$plist"
           plutil -replace CFBundleDisplayName -string "$APP_NAME" "$plist"
@@ -92,36 +116,7 @@ jobs:
           codesign --display --requirements - --verbose=4 "$extracted"
           shasum -a 256 "$archive"
           printf 'EXTRACTED_APP=%s\n' "$extracted" >> "$GITHUB_ENV"
-
-      - name: Launch the extracted app
-        run: |
-          if ! launchctl print "gui/$(id -u)" >/dev/null 2>&1; then
-            echo '::notice::Launch check skipped because the runner has no macOS GUI session.'
-            exit 0
-          fi
-          open -n -g "$EXTRACTED_APP"
-          xcrun swift - "$BUNDLE_ID" "$EXTRACTED_APP" <<'SWIFT'
-          import AppKit
-          import Darwin
-
-          let bundleIdentifier = CommandLine.arguments[1]
-          let bundlePath = URL(fileURLWithPath: CommandLine.arguments[2]).resolvingSymlinksInPath().path
-          let deadline = Date().addingTimeInterval(20)
-
-          while Date() < deadline {
-              let matchingApp = NSRunningApplication.runningApplications(withBundleIdentifier: bundleIdentifier)
-                  .first { $0.bundleURL?.resolvingSymlinksInPath().path == bundlePath }
-              if let app = matchingApp, app.isFinishedLaunching {
-                  print("Launched \(bundleIdentifier) from the extracted zip")
-                  print("::notice title=Easydict launch check::Verified running bundle identifier and path.")
-                  _ = app.terminate()
-                  exit(EXIT_SUCCESS)
-              }
-              RunLoop.current.run(until: Date().addingTimeInterval(0.25))
-          }
-          print("::error::The extracted app did not finish launching with its expected identity.")
-          exit(EXIT_FAILURE)
-          SWIFT
+          printf 'EXTRACTED_EXECUTABLE=%s\n' "$extracted/Contents/MacOS/$executable" >> "$GITHUB_ENV"
 
       - name: Download the previous build for size comparison
         uses: actions/download-artifact@v8
@@ -167,3 +162,44 @@ jobs:
           path: ${{ runner.temp }}/${{ env.PACKAGE_NAME }}
           archive: false
           if-no-files-found: error
+
+      - name: Launch the extracted app
+        run: |
+          if ! launchctl print "gui/$(id -u)" >/dev/null 2>&1; then
+            echo '::notice::Launch check skipped because the runner has no macOS GUI session.'
+            exit 0
+          fi
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          import signal
+          import subprocess
+          import time
+
+          executable = Path(os.environ["EXTRACTED_EXECUTABLE"])
+          executable_paths = (str(executable), str(executable.resolve()))
+
+          def running_app():
+              processes = subprocess.check_output(["ps", "-axww", "-o", "pid=,stat=,command="], text=True)
+              for line in processes.splitlines():
+                  pid, state, command = line.split(None, 2)
+                  if not state.startswith("Z") and any(
+                      command == path or command.startswith(f"{path} ") for path in executable_paths
+                  ):
+                      return int(pid)
+              return None
+
+          subprocess.run(["open", "-n", os.environ["EXTRACTED_APP"]], check=True)
+          deadline = time.monotonic() + 30
+          while time.monotonic() < deadline:
+              if (pid := running_app()) is not None:
+                  time.sleep(3)
+                  if running_app() == pid:
+                      print("::notice title=Easydict launch check::Confirmed the extracted app process is running.")
+                      os.kill(pid, signal.SIGTERM)
+                      break
+              time.sleep(0.5)
+          else:
+              print("::error::Launch Services returned, but the extracted app did not stay running.")
+              raise SystemExit(1)
+          PY
