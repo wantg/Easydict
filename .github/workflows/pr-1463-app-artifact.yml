@@ -115,18 +115,7 @@ jobs:
           codesign --verify --strict --test-requirement "=identifier \"$BUNDLE_ID\"" "$extracted"
           codesign --display --requirements - --verbose=4 "$extracted"
           shasum -a 256 "$archive"
-          printf 'EXTRACTED_APP=%s\n' "$extracted" >> "$GITHUB_ENV"
           printf 'EXTRACTED_EXECUTABLE=%s\n' "$extracted/Contents/MacOS/$executable" >> "$GITHUB_ENV"
-
-      - name: Download the previous build for size comparison
-        uses: actions/download-artifact@v8
-        continue-on-error: true
-        with:
-          github-token: ${{ github.token }}
-          run-id: 49464879029
-          artifact-ids: 16845965812
-          path: ${{ runner.temp }}/previous-easydict
-          skip-decompress: true
 
       - name: Report uncompressed bundle sizes
         run: |
@@ -150,7 +139,7 @@ jobs:
 
           temp = Path(os.environ["RUNNER_TEMP"])
           sizes = {"new": bundle_sizes(temp / os.environ["PACKAGE_NAME"], os.environ["APP_BUNDLE"])}
-          previous = temp / "previous-easydict" / "Easydict-PR-1463-d46305e8-Release-arm64.zip"
+          previous = temp / "slim-easydict" / "Easydict-PR-1463-d46305e8-Release-arm64-stripped.zip"
           if previous.is_file():
               sizes["previous"] = bundle_sizes(previous, "Easydict-PR-1463.app")
           print("::notice title=Easydict bundle sizes in bytes::" + json.dumps(sizes))
@@ -163,7 +152,7 @@ jobs:
           archive: false
           if-no-files-found: error
 
-      - name: Launch the extracted app
+      - name: Check startup of the extracted executable
         run: |
           if ! launchctl print "gui/$(id -u)" >/dev/null 2>&1; then
             echo '::notice::Launch check skipped because the runner has no macOS GUI session.'
@@ -172,34 +161,43 @@ jobs:
           python3 - <<'PY'
           import os
           from pathlib import Path
-          import signal
           import subprocess
-          import time
+          import tempfile
 
           executable = Path(os.environ["EXTRACTED_EXECUTABLE"])
-          executable_paths = (str(executable), str(executable.resolve()))
 
-          def running_app():
-              processes = subprocess.check_output(["ps", "-axww", "-o", "pid=,stat=,command="], text=True)
-              for line in processes.splitlines():
-                  pid, state, command = line.split(None, 2)
-                  if not state.startswith("Z") and any(
-                      command == path or command.startswith(f"{path} ") for path in executable_paths
-                  ):
-                      return int(pid)
-              return None
+          def check_process(path):
+              with tempfile.TemporaryFile() as output:
+                  process = subprocess.Popen([path], stdout=output, stderr=output)
+                  try:
+                      code = process.wait(timeout=8)
+                  except subprocess.TimeoutExpired:
+                      process.terminate()
+                      try:
+                          process.wait(timeout=3)
+                      except subprocess.TimeoutExpired:
+                          process.kill()
+                          process.wait()
+                      return "stayed running"
 
-          subprocess.run(["open", "-n", os.environ["EXTRACTED_APP"]], check=True)
-          deadline = time.monotonic() + 30
-          while time.monotonic() < deadline:
-              if (pid := running_app()) is not None:
-                  time.sleep(3)
-                  if running_app() == pid:
-                      print("::notice title=Easydict launch check::Confirmed the extracted app process is running.")
-                      os.kill(pid, signal.SIGTERM)
-                      break
-              time.sleep(0.5)
+                  output.seek(0)
+                  log = output.read().decode(errors="replace").lower()
+                  markers = {
+                      "library not loaded": "dynamic library load error",
+                      "code signature invalid": "invalid code signature",
+                      "window server": "mentions WindowServer",
+                      "windowserver": "mentions WindowServer",
+                      "nsinternalinconsistencyexception": "AppKit exception",
+                  }
+                  matches = sorted({label for marker, label in markers.items() if marker in log})
+                  return f"exited with status {code}" + (f" ({', '.join(matches)})" if matches else "")
+
+          result = check_process(executable)
+          if result == "stayed running":
+              print("::notice title=Easydict launch check::The extracted executable stayed running on the macOS runner.")
           else:
-              print("::error::Launch Services returned, but the extracted app did not stay running.")
+              baseline = Path(os.environ["BUILT_APP"]) / "Contents" / "MacOS" / executable.name
+              baseline_result = check_process(baseline)
+              print(f"::error title=Easydict launch check::New executable {result}. Source executable {baseline_result}.")
               raise SystemExit(1)
           PY
