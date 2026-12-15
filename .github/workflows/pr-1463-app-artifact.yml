@@ -1,4 +1,4 @@
-name: Build Easydict Slim
+name: Build Easydict Release
 
 on:
   push:
@@ -15,11 +15,13 @@ jobs:
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       SOURCE_SHA: d46305e850171db4fe545d92931f32a7341ace14
-      PACKAGE_NAME: Easydict-Slim-Release-arm64.zip
-      APP_BUNDLE: Easydict-Slim.app
-      APP_NAME: Easydict Slim
-      # Keep a fork-specific identity for macOS permissions, preferences, and caches.
-      BUNDLE_ID: com.wantg.Easydict
+      PACKAGE_NAME: Easydict-Release-arm64.zip
+      APP_BUNDLE: Easydict.app
+      APP_NAME: Easydict
+      # Use the existing Easydict preferences and application data when replacing the app.
+      BUNDLE_ID: com.izual.Easydict
+      BASE_PACKAGE_NAME: Easydict-Slim-Release-arm64.zip
+      BASE_APP_BUNDLE: Easydict-Slim.app
     steps:
       - name: Check out the PR commit
         uses: actions/checkout@v6
@@ -40,20 +42,20 @@ jobs:
         continue-on-error: true
         with:
           github-token: ${{ github.token }}
-          run-id: 49469067797
-          artifact-ids: 16847910541
+          run-id: 49480724614
+          artifact-ids: 16851282679
           path: ${{ runner.temp }}/slim-easydict
           skip-decompress: true
 
       - name: Verify and unpack the slim build
         if: steps.slim.outcome == 'success'
         run: |
-          archive="$RUNNER_TEMP/slim-easydict/Easydict-PR-1463-d46305e8-Release-arm64-stripped.zip"
-          printf '8a2d061e0321c0b8da4360b13ad931f1583b1ddfa940c4265709d7347536f34b  %s\n' "$archive" | shasum -a 256 -c -
+          archive="$RUNNER_TEMP/slim-easydict/$BASE_PACKAGE_NAME"
+          printf 'fce1525e93c91c9e0162d5ab46709ef5f4772a6f55919480a7c98d9b3f1fcffd  %s\n' "$archive" | shasum -a 256 -c -
           directory="$RUNNER_TEMP/reuse-release"
           mkdir -p "$directory"
           ditto -x -k "$archive" "$directory"
-          printf 'BUILT_APP=%s\n' "$directory/Easydict-PR-1463.app" >> "$GITHUB_ENV"
+          printf 'BUILT_APP=%s\n' "$directory/$BASE_APP_BUNDLE" >> "$GITHUB_ENV"
 
       - name: Build the ad-hoc signed Release app
         if: steps.slim.outcome != 'success'
@@ -141,9 +143,9 @@ jobs:
 
           temp = Path(os.environ["RUNNER_TEMP"])
           sizes = {"new": bundle_sizes(temp / os.environ["PACKAGE_NAME"], os.environ["APP_BUNDLE"])}
-          previous = temp / "slim-easydict" / "Easydict-PR-1463-d46305e8-Release-arm64-stripped.zip"
+          previous = temp / "slim-easydict" / os.environ["BASE_PACKAGE_NAME"]
           if previous.is_file():
-              sizes["previous"] = bundle_sizes(previous, "Easydict-PR-1463.app")
+              sizes["previous"] = bundle_sizes(previous, os.environ["BASE_APP_BUNDLE"])
           print("::notice title=Easydict bundle sizes in bytes::" + json.dumps(sizes))
           PY
 
@@ -167,6 +169,8 @@ jobs:
           import tempfile
 
           executable = Path(os.environ["EXTRACTED_EXECUTABLE"])
+          bundle_id = os.environ["BUNDLE_ID"]
+          first_launch_key = "EZConfiguration_kFirstLaunch"
 
           def check_process(path):
               with tempfile.TemporaryFile() as output:
@@ -194,16 +198,20 @@ jobs:
                   matches = sorted({label for marker, label in markers.items() if marker in log})
                   return f"exited with status {code}" + (f" ({', '.join(matches)})" if matches else "")
 
+          subprocess.run(["defaults", "write", bundle_id, first_launch_key, "-bool", "true"], check=True)
           result = check_process(executable)
           if result == "stayed running":
               library = Path.home() / "Library"
-              bundle_id = os.environ["BUNDLE_ID"]
               cache = library / "Application Support" / bundle_id / "cache"
               preferences = library / "Preferences" / f"{bundle_id}.plist"
               if not cache.is_dir() or not preferences.is_file():
                   print(f"::error::Expected runtime paths were missing (cache: {cache.is_dir()}, preferences: {preferences.is_file()}).")
                   raise SystemExit(1)
-              print(f"::notice title=Easydict launch check::The extracted app ran and created {cache.relative_to(library)} and {preferences.relative_to(library)}.")
+              first_launch = subprocess.check_output(["defaults", "read", bundle_id, first_launch_key], text=True).strip()
+              if first_launch != "0":
+                  print(f"::error::The extracted app did not update the first-launch setting in {bundle_id}.")
+                  raise SystemExit(1)
+              print(f"::notice title=Easydict launch check::The extracted app ran, updated {preferences.relative_to(library)}, and used {cache.relative_to(library)}.")
           else:
               baseline = Path(os.environ["BUILT_APP"]) / "Contents" / "MacOS" / executable.name
               baseline_result = check_process(baseline)
