@@ -92,14 +92,13 @@ jobs:
           ditto "$BUILT_APP" "$app"
           plist="$app/Contents/Info.plist"
           /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $BUNDLE_ID" "$plist"
+          # Easydict uses CFBundleName to decrypt bundled configuration during startup.
           plutil -replace CFBundleDisplayName -string "$APP_NAME" "$plist"
-          plutil -replace CFBundleName -string "$APP_NAME" "$plist"
           /usr/libexec/PlistBuddy -c 'Set :SUEnableAutomaticChecks false' "$plist"
           for localized_plist in "$app"/Contents/Resources/*.lproj/InfoPlist.strings; do
             test -f "$localized_plist" || continue
             plutil -convert binary1 "$localized_plist"
             plutil -replace CFBundleDisplayName -string "$APP_NAME" "$localized_plist"
-            plutil -replace CFBundleName -string "$APP_NAME" "$localized_plist"
           done
           codesign --force --sign - --timestamp=none --identifier "$BUNDLE_ID" \
             --preserve-metadata=entitlements,flags,runtime "$app"
@@ -109,6 +108,7 @@ jobs:
           extracted="$verify_dir/$APP_BUNDLE"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$extracted/Contents/Info.plist")" = "$BUNDLE_ID"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$extracted/Contents/Info.plist")" = "$APP_NAME"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleName' "$extracted/Contents/Info.plist")" = 'Easydict'
           executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$extracted/Contents/Info.plist")
           xcrun lipo -verify_arch arm64 "$extracted/Contents/MacOS/$executable"
           codesign --verify --deep --strict --verbose=2 "$extracted"
