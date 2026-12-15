@@ -6,6 +6,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   build:
@@ -14,7 +15,7 @@ jobs:
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       SOURCE_SHA: d46305e850171db4fe545d92931f32a7341ace14
-      PACKAGE_NAME: Easydict-PR-1463-d46305e8-Release-arm64.zip
+      PACKAGE_NAME: Easydict-PR-1463-d46305e8-Release-arm64-stripped.zip
       BUNDLE_ID: com.izual.Easydict-pr1463
     steps:
       - name: Check out the PR commit
@@ -50,6 +51,9 @@ jobs:
             -xcconfig "$signing_config" \
             -onlyUsePackageVersionsFromResolvedFile \
             ARCHS=arm64 \
+            DEPLOYMENT_LOCATION=NO \
+            DEPLOYMENT_POSTPROCESSING=YES \
+            STRIP_INSTALLED_PRODUCT=YES \
             EASYDICT_RELEASE_PACKAGING=YES \
             EASYDICT_SKIP_SENTRY_UPLOAD=YES \
             ENABLE_DEBUG_DYLIB=NO
@@ -74,6 +78,44 @@ jobs:
           xcrun lipo -verify_arch arm64 "$extracted/Contents/MacOS/$executable"
           codesign --verify --deep --strict --verbose=2 "$extracted"
           shasum -a 256 "$archive"
+
+      - name: Download the previous build for size comparison
+        uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          github-token: ${{ github.token }}
+          run-id: 49464879029
+          artifact-ids: 16845965812
+          path: ${{ runner.temp }}/previous-easydict
+          skip-decompress: true
+
+      - name: Report uncompressed bundle sizes
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path, PurePosixPath
+          from zipfile import ZipFile
+
+          def bundle_sizes(path):
+              groups = {"total": 0, "MacOS": 0, "Frameworks": 0, "Resources": 0}
+              with ZipFile(path) as archive:
+                  for entry in archive.infolist():
+                      parts = PurePosixPath(entry.filename).parts
+                      if len(parts) < 3 or parts[:2] != ("Easydict-PR-1463.app", "Contents"):
+                          continue
+                      groups["total"] += entry.file_size
+                      if parts[2] in groups:
+                          groups[parts[2]] += entry.file_size
+              return groups
+
+          temp = Path(os.environ["RUNNER_TEMP"])
+          sizes = {"new": bundle_sizes(temp / os.environ["PACKAGE_NAME"])}
+          previous = temp / "previous-easydict" / "Easydict-PR-1463-d46305e8-Release-arm64.zip"
+          if previous.is_file():
+              sizes["previous"] = bundle_sizes(previous)
+          print("::notice title=Easydict bundle sizes in bytes::" + json.dumps(sizes))
+          PY
 
       - name: Upload the app zip
         uses: actions/upload-artifact@v7
