@@ -14,7 +14,8 @@ jobs:
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       SOURCE_SHA: d46305e850171db4fe545d92931f32a7341ace14
-      PACKAGE_NAME: Easydict-PR-1463-d46305e8-arm64.zip
+      PACKAGE_NAME: Easydict-PR-1463-d46305e8-Release-arm64.zip
+      BUNDLE_ID: com.izual.Easydict-pr1463
     steps:
       - name: Check out the PR commit
         uses: actions/checkout@v6
@@ -28,32 +29,47 @@ jobs:
           xcodebuild -version
           sw_vers -productVersion
 
-      - name: Build the ad-hoc signed macOS app
+      - name: Build the ad-hoc signed Release app
         run: |
+          signing_config="$RUNNER_TEMP/EasydictPersonalSigning.xcconfig"
+          cat > "$signing_config" <<'XCCONFIG'
+          CODE_SIGNING_ALLOWED = YES
+          CODE_SIGN_STYLE = Manual
+          CODE_SIGN_IDENTITY = -
+          CODE_SIGN_IDENTITY[sdk=macosx*] = -
+          CODE_SIGN_ENTITLEMENTS =
+          DEVELOPMENT_TEAM =
+          DEVELOPMENT_TEAM[sdk=macosx*] =
+          XCCONFIG
           xcodebuild build \
             -workspace Easydict.xcworkspace \
             -scheme Easydict \
-            -configuration Debug \
+            -configuration Release \
             -destination 'generic/platform=macOS' \
             -derivedDataPath "$RUNNER_TEMP/EasydictBuild" \
+            -xcconfig "$signing_config" \
             -onlyUsePackageVersionsFromResolvedFile \
             ARCHS=arm64 \
             EASYDICT_RELEASE_PACKAGING=YES \
-            ENABLE_DEBUG_DYLIB=NO \
-            CODE_SIGNING_ALLOWED=YES \
-            CODE_SIGN_STYLE=Manual \
-            CODE_SIGN_IDENTITY=- \
-            CODE_SIGN_ENTITLEMENTS= \
-            DEVELOPMENT_TEAM=
+            EASYDICT_SKIP_SENTRY_UPLOAD=YES \
+            ENABLE_DEBUG_DYLIB=NO
 
       - name: Package and verify the app
         run: |
-          app="$RUNNER_TEMP/EasydictBuild/Build/Products/Debug/Easydict-debug.app"
+          app="$RUNNER_TEMP/Easydict-PR-1463.app"
           archive="$RUNNER_TEMP/$PACKAGE_NAME"
+          ditto "$RUNNER_TEMP/EasydictBuild/Build/Products/Release/Easydict.app" "$app"
+          plist="$app/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $BUNDLE_ID" "$plist"
+          /usr/libexec/PlistBuddy -c 'Set :CFBundleDisplayName Easydict PR 1463' "$plist"
+          /usr/libexec/PlistBuddy -c 'Set :SUEnableAutomaticChecks false' "$plist"
+          codesign --force --sign - --timestamp=none --identifier "$BUNDLE_ID" \
+            --preserve-metadata=entitlements,flags,runtime "$app"
           ditto -c -k --sequesterRsrc --keepParent "$app" "$archive"
           verify_dir=$(mktemp -d "$RUNNER_TEMP/easydict-verify.XXXXXX")
           ditto -x -k "$archive" "$verify_dir"
-          extracted="$verify_dir/Easydict-debug.app"
+          extracted="$verify_dir/Easydict-PR-1463.app"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$extracted/Contents/Info.plist")" = "$BUNDLE_ID"
           executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$extracted/Contents/Info.plist")
           xcrun lipo -verify_arch arm64 "$extracted/Contents/MacOS/$executable"
           codesign --verify --deep --strict --verbose=2 "$extracted"
