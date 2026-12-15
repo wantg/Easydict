@@ -1,0 +1,67 @@
+name: Build Easydict PR 1463 app
+
+on:
+  push:
+    branches: [ci/pr-1463-app-artifact]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 90
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      SOURCE_SHA: d46305e850171db4fe545d92931f32a7341ace14
+      PACKAGE_NAME: Easydict-PR-1463-d46305e8-arm64.zip
+    steps:
+      - name: Check out the PR commit
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+
+      - name: Check source and toolchain
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          xcodebuild -version
+          sw_vers -productVersion
+
+      - name: Build the ad-hoc signed macOS app
+        run: |
+          xcodebuild build \
+            -workspace Easydict.xcworkspace \
+            -scheme Easydict \
+            -configuration Debug \
+            -destination 'generic/platform=macOS' \
+            -derivedDataPath "$RUNNER_TEMP/EasydictBuild" \
+            -onlyUsePackageVersionsFromResolvedFile \
+            ARCHS=arm64 \
+            EASYDICT_RELEASE_PACKAGING=YES \
+            ENABLE_DEBUG_DYLIB=NO \
+            CODE_SIGNING_ALLOWED=YES \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY=- \
+            CODE_SIGN_ENTITLEMENTS= \
+            DEVELOPMENT_TEAM=
+
+      - name: Package and verify the app
+        run: |
+          app="$RUNNER_TEMP/EasydictBuild/Build/Products/Debug/Easydict-debug.app"
+          archive="$RUNNER_TEMP/$PACKAGE_NAME"
+          ditto -c -k --sequesterRsrc --keepParent "$app" "$archive"
+          verify_dir=$(mktemp -d "$RUNNER_TEMP/easydict-verify.XXXXXX")
+          ditto -x -k "$archive" "$verify_dir"
+          extracted="$verify_dir/Easydict-debug.app"
+          executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$extracted/Contents/Info.plist")
+          xcrun lipo -verify_arch arm64 "$extracted/Contents/MacOS/$executable"
+          codesign --verify --deep --strict --verbose=2 "$extracted"
+          shasum -a 256 "$archive"
+
+      - name: Upload the app zip
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ runner.temp }}/${{ env.PACKAGE_NAME }}
+          archive: false
+          if-no-files-found: error
