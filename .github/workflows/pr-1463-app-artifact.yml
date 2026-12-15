@@ -15,8 +15,11 @@ jobs:
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       SOURCE_SHA: d46305e850171db4fe545d92931f32a7341ace14
-      PACKAGE_NAME: Easydict-PR-1463-d46305e8-Release-arm64-stripped.zip
-      BUNDLE_ID: com.izual.Easydict-pr1463
+      PACKAGE_NAME: Easydict-PR-1463-d46305e8-Release-arm64-slim.zip
+      APP_BUNDLE: Easydict-PR-1463-Slim.app
+      APP_NAME: Easydict PR 1463 Slim
+      # Give this app its own macOS permission entry, separate from both earlier builds.
+      BUNDLE_ID: com.wantg.Easydict.PR1463
     steps:
       - name: Check out the PR commit
         uses: actions/checkout@v6
@@ -60,24 +63,65 @@ jobs:
 
       - name: Package and verify the app
         run: |
-          app="$RUNNER_TEMP/Easydict-PR-1463.app"
+          app="$RUNNER_TEMP/$APP_BUNDLE"
           archive="$RUNNER_TEMP/$PACKAGE_NAME"
           ditto "$RUNNER_TEMP/EasydictBuild/Build/Products/Release/Easydict.app" "$app"
           plist="$app/Contents/Info.plist"
           /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $BUNDLE_ID" "$plist"
-          /usr/libexec/PlistBuddy -c 'Set :CFBundleDisplayName Easydict PR 1463' "$plist"
+          plutil -replace CFBundleDisplayName -string "$APP_NAME" "$plist"
+          plutil -replace CFBundleName -string "$APP_NAME" "$plist"
           /usr/libexec/PlistBuddy -c 'Set :SUEnableAutomaticChecks false' "$plist"
+          for localized_plist in "$app"/Contents/Resources/*.lproj/InfoPlist.strings; do
+            test -f "$localized_plist" || continue
+            plutil -convert binary1 "$localized_plist"
+            plutil -replace CFBundleDisplayName -string "$APP_NAME" "$localized_plist"
+            plutil -replace CFBundleName -string "$APP_NAME" "$localized_plist"
+          done
           codesign --force --sign - --timestamp=none --identifier "$BUNDLE_ID" \
             --preserve-metadata=entitlements,flags,runtime "$app"
           ditto -c -k --sequesterRsrc --keepParent "$app" "$archive"
           verify_dir=$(mktemp -d "$RUNNER_TEMP/easydict-verify.XXXXXX")
           ditto -x -k "$archive" "$verify_dir"
-          extracted="$verify_dir/Easydict-PR-1463.app"
+          extracted="$verify_dir/$APP_BUNDLE"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$extracted/Contents/Info.plist")" = "$BUNDLE_ID"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$extracted/Contents/Info.plist")" = "$APP_NAME"
           executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$extracted/Contents/Info.plist")
           xcrun lipo -verify_arch arm64 "$extracted/Contents/MacOS/$executable"
           codesign --verify --deep --strict --verbose=2 "$extracted"
+          codesign --verify --strict --test-requirement "=identifier \"$BUNDLE_ID\"" "$extracted"
+          codesign --display --requirements - --verbose=4 "$extracted"
           shasum -a 256 "$archive"
+          printf 'EXTRACTED_APP=%s\n' "$extracted" >> "$GITHUB_ENV"
+
+      - name: Launch the extracted app
+        run: |
+          if ! launchctl print "gui/$(id -u)" >/dev/null 2>&1; then
+            echo '::notice::Launch check skipped because the runner has no macOS GUI session.'
+            exit 0
+          fi
+          open -n -g "$EXTRACTED_APP"
+          xcrun swift - "$BUNDLE_ID" "$EXTRACTED_APP" <<'SWIFT'
+          import AppKit
+          import Darwin
+
+          let bundleIdentifier = CommandLine.arguments[1]
+          let bundlePath = URL(fileURLWithPath: CommandLine.arguments[2]).resolvingSymlinksInPath().path
+          let deadline = Date().addingTimeInterval(20)
+
+          while Date() < deadline {
+              let matchingApp = NSRunningApplication.runningApplications(withBundleIdentifier: bundleIdentifier)
+                  .first { $0.bundleURL?.resolvingSymlinksInPath().path == bundlePath }
+              if let app = matchingApp, app.isFinishedLaunching {
+                  print("Launched \(bundleIdentifier) from the extracted zip")
+                  print("::notice title=Easydict launch check::Verified running bundle identifier and path.")
+                  _ = app.terminate()
+                  exit(EXIT_SUCCESS)
+              }
+              RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+          }
+          print("::error::The extracted app did not finish launching with its expected identity.")
+          exit(EXIT_FAILURE)
+          SWIFT
 
       - name: Download the previous build for size comparison
         uses: actions/download-artifact@v8
@@ -97,12 +141,12 @@ jobs:
           from pathlib import Path, PurePosixPath
           from zipfile import ZipFile
 
-          def bundle_sizes(path):
+          def bundle_sizes(path, bundle_name):
               groups = {"total": 0, "MacOS": 0, "Frameworks": 0, "Resources": 0}
               with ZipFile(path) as archive:
                   for entry in archive.infolist():
                       parts = PurePosixPath(entry.filename).parts
-                      if len(parts) < 3 or parts[:2] != ("Easydict-PR-1463.app", "Contents"):
+                      if len(parts) < 3 or parts[:2] != (bundle_name, "Contents"):
                           continue
                       groups["total"] += entry.file_size
                       if parts[2] in groups:
@@ -110,10 +154,10 @@ jobs:
               return groups
 
           temp = Path(os.environ["RUNNER_TEMP"])
-          sizes = {"new": bundle_sizes(temp / os.environ["PACKAGE_NAME"])}
+          sizes = {"new": bundle_sizes(temp / os.environ["PACKAGE_NAME"], os.environ["APP_BUNDLE"])}
           previous = temp / "previous-easydict" / "Easydict-PR-1463-d46305e8-Release-arm64.zip"
           if previous.is_file():
-              sizes["previous"] = bundle_sizes(previous)
+              sizes["previous"] = bundle_sizes(previous, "Easydict-PR-1463.app")
           print("::notice title=Easydict bundle sizes in bytes::" + json.dumps(sizes))
           PY
 
