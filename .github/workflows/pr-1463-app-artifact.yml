@@ -1,4 +1,4 @@
-name: Build Easydict PR 1463 app
+name: Build Easydict Slim
 
 on:
   push:
@@ -15,11 +15,11 @@ jobs:
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       SOURCE_SHA: d46305e850171db4fe545d92931f32a7341ace14
-      PACKAGE_NAME: Easydict-PR-1463-d46305e8-Release-arm64-slim.zip
-      APP_BUNDLE: Easydict-PR-1463-Slim.app
-      APP_NAME: Easydict PR 1463 Slim
-      # Give this app its own macOS permission entry, separate from both earlier builds.
-      BUNDLE_ID: com.wantg.Easydict.PR1463
+      PACKAGE_NAME: Easydict-Slim-Release-arm64.zip
+      APP_BUNDLE: Easydict-Slim.app
+      APP_NAME: Easydict Slim
+      # Keep a fork-specific identity for macOS permissions, preferences, and caches.
+      BUNDLE_ID: com.wantg.Easydict
     steps:
       - name: Check out the PR commit
         uses: actions/checkout@v6
@@ -99,6 +99,7 @@ jobs:
             test -f "$localized_plist" || continue
             plutil -convert binary1 "$localized_plist"
             plutil -replace CFBundleDisplayName -string "$APP_NAME" "$localized_plist"
+            test "$(plutil -extract CFBundleName raw "$localized_plist")" = 'Easydict'
           done
           codesign --force --sign - --timestamp=none --identifier "$BUNDLE_ID" \
             --preserve-metadata=entitlements,flags,runtime "$app"
@@ -110,6 +111,7 @@ jobs:
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$extracted/Contents/Info.plist")" = "$APP_NAME"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleName' "$extracted/Contents/Info.plist")" = 'Easydict'
           executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$extracted/Contents/Info.plist")
+          test "$executable" = 'Easydict'
           xcrun lipo -verify_arch arm64 "$extracted/Contents/MacOS/$executable"
           codesign --verify --deep --strict --verbose=2 "$extracted"
           codesign --verify --strict --test-requirement "=identifier \"$BUNDLE_ID\"" "$extracted"
@@ -152,7 +154,7 @@ jobs:
           archive: false
           if-no-files-found: error
 
-      - name: Check startup of the extracted executable
+      - name: Check startup and runtime data paths
         run: |
           if ! launchctl print "gui/$(id -u)" >/dev/null 2>&1; then
             echo '::notice::Launch check skipped because the runner has no macOS GUI session.'
@@ -194,7 +196,14 @@ jobs:
 
           result = check_process(executable)
           if result == "stayed running":
-              print("::notice title=Easydict launch check::The extracted executable stayed running on the macOS runner.")
+              library = Path.home() / "Library"
+              bundle_id = os.environ["BUNDLE_ID"]
+              cache = library / "Application Support" / bundle_id / "cache"
+              preferences = library / "Preferences" / f"{bundle_id}.plist"
+              if not cache.is_dir() or not preferences.is_file():
+                  print(f"::error::Expected runtime paths were missing (cache: {cache.is_dir()}, preferences: {preferences.is_file()}).")
+                  raise SystemExit(1)
+              print(f"::notice title=Easydict launch check::The extracted app ran and created {cache.relative_to(library)} and {preferences.relative_to(library)}.")
           else:
               baseline = Path(os.environ["BUILT_APP"]) / "Contents" / "MacOS" / executable.name
               baseline_result = check_process(baseline)
