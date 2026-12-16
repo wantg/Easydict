@@ -9,7 +9,7 @@ permissions:
 
 env:
   DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
-  SOURCE_SHA: 5104fa258b219c7b3503e5f29d1e09ac641e8004
+  SOURCE_SHA: c99ff3ca57c19b53f38dee10ff40528d929403ac
 
 jobs:
   build:
