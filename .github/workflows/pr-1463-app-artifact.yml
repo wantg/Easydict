@@ -7,13 +7,15 @@ on:
 permissions:
   contents: read
 
+env:
+  DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+  SOURCE_SHA: 5104fa258b219c7b3503e5f29d1e09ac641e8004
+
 jobs:
   build:
     runs-on: xcode-27
     timeout-minutes: 90
     env:
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
-      SOURCE_SHA: 795a9c216f9be44f37ba04d8ed012506552a15b5
       PACKAGE_NAME: Easydict-Release-arm64.zip
       APP_BUNDLE: Easydict.app
       APP_NAME: Easydict
@@ -212,3 +214,47 @@ jobs:
                   raise SystemExit(f"Unexpected change to saved history with the setting set to {value}.")
           print("::notice title=Easydict history check::Real queries left saved history unchanged with the setting off and created a record with it on.")
           PY
+
+  history-tests:
+    runs-on: xcode-27
+    timeout-minutes: 90
+    steps:
+      - name: Check out the PR commit
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+
+      - name: Test history preference and source-language restoration
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          result="$RUNNER_TEMP/EasydictHistoryTests.xcresult"
+          log="$RUNNER_TEMP/easydict-history-tests.log"
+          if ! .agents/scripts/agent-xcodebuild.sh test \
+            -testPlan Default -destination 'platform=macOS,arch=arm64' \
+            -parallel-testing-enabled NO -onlyUsePackageVersionsFromResolvedFile \
+            '-only-testing:EasydictTests/OCRStreamingTests/historyDisablesNewEntriesWhileRecordingIsOff()' \
+            '-only-testing:EasydictTests/OCRStreamingTests/historyKeepsCorrectedAutoSourceOnRetry()' \
+            -resultBundlePath "$result" CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$log"; then
+            python3 - "$log" <<'PY'
+          import sys
+          from pathlib import Path
+
+          output = Path(sys.argv[1]).read_text(errors="replace").splitlines()
+          failures = [line.strip() for line in output if "error:" in line or "✘" in line]
+          for failure in failures[:8]:
+              print(f"::error title=History regression tests::{failure}")
+          PY
+            exit 1
+          fi
+          xcrun xcresulttool get test-results summary --path "$result" | python3 -c '
+          import json
+          import sys
+
+          summary = json.load(sys.stdin)
+          passed, failed = summary.get("passedTests"), summary.get("failedTests")
+          if passed != 2 or failed != 0:
+              raise SystemExit(f"Expected two passing history tests, got {passed} passed and {failed} failed.")
+          print("::notice title=Easydict history regression tests::Both macOS XCTest regressions passed.")
+          '
