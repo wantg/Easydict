@@ -9,7 +9,7 @@ permissions:
 
 env:
   DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
-  SOURCE_SHA: d94dd6e1b4b1aefeb13d7ba21d5bbd434302bcc8
+  SOURCE_SHA: f770dee0e3fb918f7f7accbe87ccf5da4d137892
 
 jobs:
   build:
@@ -237,6 +237,7 @@ jobs:
             '-only-testing:EasydictTests/OCRStreamingTests/historyDisablesNewEntriesWhileRecordingIsOff()' \
             '-only-testing:EasydictTests/OCRStreamingTests/historyKeepsCorrectedAutoSourceOnRetry()' \
             '-only-testing:EasydictTests/OCRStreamingTests/explicitRetryOverridesAutoQueryPreference()' \
+            '-only-testing:EasydictTests/OCRStreamingTests/historyRejectsResultsForDifferentModel()' \
             -resultBundlePath "$result" CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$log"; then
             python3 - "$log" <<'PY'
           import sys
@@ -255,7 +256,7 @@ jobs:
 
           summary = json.load(sys.stdin)
           passed, failed = summary.get("passedTests"), summary.get("failedTests")
-          if passed != 3 or failed != 0:
-              raise SystemExit(f"Expected three passing history tests, got {passed} passed and {failed} failed.")
-          print("::notice title=Easydict history regression tests::All three macOS XCTest regressions passed.")
+          if passed != 4 or failed != 0:
+              raise SystemExit(f"Expected four passing history tests, got {passed} passed and {failed} failed.")
+          print("::notice title=Easydict history regression tests::All four macOS XCTest regressions passed.")
           '
