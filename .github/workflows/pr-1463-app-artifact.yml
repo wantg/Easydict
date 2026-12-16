@@ -6,7 +6,6 @@ on:
 
 permissions:
   contents: read
-  actions: read
 
 jobs:
   build:
@@ -14,14 +13,12 @@ jobs:
     timeout-minutes: 90
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
-      SOURCE_SHA: d46305e850171db4fe545d92931f32a7341ace14
+      SOURCE_SHA: 795a9c216f9be44f37ba04d8ed012506552a15b5
       PACKAGE_NAME: Easydict-Release-arm64.zip
       APP_BUNDLE: Easydict.app
       APP_NAME: Easydict
       # Use the existing Easydict preferences and application data when replacing the app.
       BUNDLE_ID: com.izual.Easydict
-      BASE_PACKAGE_NAME: Easydict-Slim-Release-arm64.zip
-      BASE_APP_BUNDLE: Easydict-Slim.app
     steps:
       - name: Check out the PR commit
         uses: actions/checkout@v6
@@ -35,30 +32,7 @@ jobs:
           xcodebuild -version
           sw_vers -productVersion
 
-      - name: Download the existing slim build of this commit
-        id: slim
-        if: env.SOURCE_SHA == 'd46305e850171db4fe545d92931f32a7341ace14'
-        uses: actions/download-artifact@v8
-        continue-on-error: true
-        with:
-          github-token: ${{ github.token }}
-          run-id: 49480724614
-          artifact-ids: 16851282679
-          path: ${{ runner.temp }}/slim-easydict
-          skip-decompress: true
-
-      - name: Verify and unpack the slim build
-        if: steps.slim.outcome == 'success'
-        run: |
-          archive="$RUNNER_TEMP/slim-easydict/$BASE_PACKAGE_NAME"
-          printf 'fce1525e93c91c9e0162d5ab46709ef5f4772a6f55919480a7c98d9b3f1fcffd  %s\n' "$archive" | shasum -a 256 -c -
-          directory="$RUNNER_TEMP/reuse-release"
-          mkdir -p "$directory"
-          ditto -x -k "$archive" "$directory"
-          printf 'BUILT_APP=%s\n' "$directory/$BASE_APP_BUNDLE" >> "$GITHUB_ENV"
-
       - name: Build the ad-hoc signed Release app
-        if: steps.slim.outcome != 'success'
         run: |
           signing_config="$RUNNER_TEMP/EasydictPersonalSigning.xcconfig"
           cat > "$signing_config" <<'XCCONFIG'
@@ -143,9 +117,6 @@ jobs:
 
           temp = Path(os.environ["RUNNER_TEMP"])
           sizes = {"new": bundle_sizes(temp / os.environ["PACKAGE_NAME"], os.environ["APP_BUNDLE"])}
-          previous = temp / "slim-easydict" / os.environ["BASE_PACKAGE_NAME"]
-          if previous.is_file():
-              sizes["previous"] = bundle_sizes(previous, os.environ["BASE_APP_BUNDLE"])
           print("::notice title=Easydict bundle sizes in bytes::" + json.dumps(sizes))
           PY
 
@@ -156,7 +127,7 @@ jobs:
           archive: false
           if-no-files-found: error
 
-      - name: Check startup and runtime data paths
+      - name: Check startup, runtime data paths, and saved query history
         run: |
           if ! launchctl print "gui/$(id -u)" >/dev/null 2>&1; then
             echo '::notice::Launch check skipped because the runner has no macOS GUI session.'
@@ -164,6 +135,7 @@ jobs:
           fi
           python3 - <<'PY'
           import os
+          import plistlib
           from pathlib import Path
           import subprocess
           import tempfile
@@ -172,9 +144,9 @@ jobs:
           bundle_id = os.environ["BUNDLE_ID"]
           first_launch_key = "EZConfiguration_kFirstLaunch"
 
-          def check_process(path):
+          def check_process(path, *arguments):
               with tempfile.TemporaryFile() as output:
-                  process = subprocess.Popen([path], stdout=output, stderr=output)
+                  process = subprocess.Popen([path, *arguments], stdout=output, stderr=output)
                   try:
                       code = process.wait(timeout=8)
                   except subprocess.TimeoutExpired:
@@ -217,4 +189,26 @@ jobs:
               baseline_result = check_process(baseline)
               print(f"::error title=Easydict launch check::New executable {result}. Source executable {baseline_result}.")
               raise SystemExit(1)
+
+          def read_preferences():
+              data = subprocess.check_output(["defaults", "export", bundle_id, "-"])
+              return plistlib.loads(data)
+
+          history_key = "EZConfiguration_kQueryHistory"
+          enabled_key = "EZConfiguration_kEnableQueryRecords"
+          count_key = "kQueryCountKey"
+          for enabled in (False, True):
+              value = str(enabled).lower()
+              subprocess.run(["defaults", "write", bundle_id, enabled_key, "-bool", value], check=True)
+              before = read_preferences()
+              result = check_process(executable, f"--queryText=history verification {value}")
+              if result != "stayed running":
+                  raise SystemExit(f"Verification query {result} with saved history set to {value}.")
+              after = read_preferences()
+              if after.get(count_key, 0) <= before.get(count_key, 0):
+                  raise SystemExit(f"No dispatched query observed with saved history set to {value}.")
+              changed = before.get(history_key) != after.get(history_key)
+              if changed != enabled:
+                  raise SystemExit(f"Unexpected change to saved history with the setting set to {value}.")
+          print("::notice title=Easydict history check::Real queries left saved history unchanged with the setting off and created a record with it on.")
           PY
