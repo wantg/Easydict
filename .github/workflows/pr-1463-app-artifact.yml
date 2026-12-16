@@ -9,7 +9,7 @@ permissions:
 
 env:
   DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
-  SOURCE_SHA: f770dee0e3fb918f7f7accbe87ccf5da4d137892
+  SOURCE_SHA: f324890d3943fb9282ac0d135d3629aa273d5cfd
 
 jobs:
   build:
@@ -223,9 +223,10 @@ jobs:
         uses: actions/checkout@v6
         with:
           ref: ${{ env.SOURCE_SHA }}
+          fetch-depth: 2
           persist-credentials: false
 
-      - name: Test history preference and source-language restoration
+      - name: Test history navigation, deletion and restoration
         shell: bash
         run: |
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
@@ -238,6 +239,12 @@ jobs:
             '-only-testing:EasydictTests/OCRStreamingTests/historyKeepsCorrectedAutoSourceOnRetry()' \
             '-only-testing:EasydictTests/OCRStreamingTests/explicitRetryOverridesAutoQueryPreference()' \
             '-only-testing:EasydictTests/OCRStreamingTests/historyRejectsResultsForDifferentModel()' \
+            '-only-testing:EasydictTests/OCRStreamingTests/historyKeepsPartialTranslationAfterFailure()' \
+            '-only-testing:EasydictTests/OCRStreamingTests/historyKeepsStoppedTranslation()' \
+            '-only-testing:EasydictTests/OCRStreamingTests/historyKeepsNormalizedQueryText()' \
+            '-only-testing:EasydictTests/OCRStreamingTests/historyKeepsAutoTargetAcrossServiceRequests()' \
+            '-only-testing:EasydictTests/OCRStreamingTests/historySkipsIndividuallyDeletedRecord()' \
+            '-only-testing:EasydictTests/OCRStreamingTests/historyClearRejectsPendingOCR()' \
             -resultBundlePath "$result" CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$log"; then
             python3 - "$log" <<'PY'
           import sys
@@ -256,7 +263,9 @@ jobs:
 
           summary = json.load(sys.stdin)
           passed, failed = summary.get("passedTests"), summary.get("failedTests")
-          if passed != 4 or failed != 0:
-              raise SystemExit(f"Expected four passing history tests, got {passed} passed and {failed} failed.")
-          print("::notice title=Easydict history regression tests::All four macOS XCTest regressions passed.")
+          if passed != 10 or failed != 0:
+              raise SystemExit(f"Expected ten passing history tests, got {passed} passed and {failed} failed.")
+          print("::notice title=Easydict history regression tests::All ten macOS XCTest regressions passed.")
           '
+      - name: Run source preflight
+        run: python3 .agents/scripts/agent-preflight.py --base HEAD^
