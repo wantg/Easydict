@@ -26,6 +26,7 @@ jobs:
         uses: actions/checkout@v6
         with:
           ref: ${{ env.SOURCE_SHA }}
+          fetch-depth: 4
           persist-credentials: false
 
       - name: Check source and toolchain
@@ -33,6 +34,52 @@ jobs:
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           xcodebuild -version
           sw_vers -productVersion
+          printf 'EASYDICT_AGENT_DERIVED_DATA_PATH=%s\n' "$RUNNER_TEMP/EasydictBuild" >> "$GITHUB_ENV"
+
+      - name: Test history navigation, deletion and restoration
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          result="$RUNNER_TEMP/EasydictHistoryTests.xcresult"
+          log="$RUNNER_TEMP/easydict-history-tests.log"
+          if ! .agents/scripts/agent-xcodebuild.sh test \
+            -testPlan Default -destination 'platform=macOS,arch=arm64' \
+            -parallel-testing-enabled NO -onlyUsePackageVersionsFromResolvedFile \
+            '-only-testing:EasydictTests/OCRStreamingTests/historyDisablesNewEntriesWhileRecordingIsOff()' \
+            '-only-testing:EasydictTests/OCRStreamingTests/historyKeepsCorrectedAutoSourceOnRetry()' \
+            '-only-testing:EasydictTests/OCRStreamingTests/explicitRetryOverridesAutoQueryPreference()' \
+            '-only-testing:EasydictTests/OCRStreamingTests/historyRejectsResultsForDifferentModel()' \
+            '-only-testing:EasydictTests/OCRStreamingTests/historyKeepsPartialTranslationAfterFailure()' \
+            '-only-testing:EasydictTests/OCRStreamingTests/historyKeepsStoppedTranslation()' \
+            '-only-testing:EasydictTests/OCRStreamingTests/historyKeepsNormalizedQueryText()' \
+            '-only-testing:EasydictTests/OCRStreamingTests/historyKeepsAutoTargetAcrossServiceRequests()' \
+            '-only-testing:EasydictTests/OCRStreamingTests/historySkipsIndividuallyDeletedRecord()' \
+            '-only-testing:EasydictTests/OCRStreamingTests/historyClearRejectsPendingOCR()' \
+            '-only-testing:EasydictTests/OCRStreamingTests/historyRecallsLastQueryAfterUnsubmittedDraft()' \
+            -resultBundlePath "$result" CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$log"; then
+            python3 - "$log" <<'PY'
+          import sys
+          from pathlib import Path
+
+          output = Path(sys.argv[1]).read_text(errors="replace").splitlines()
+          failures = [line.strip() for line in output if "error:" in line or "✘" in line]
+          for failure in failures[:8]:
+              print(f"::error title=History regression tests::{failure}")
+          PY
+            exit 1
+          fi
+          xcrun xcresulttool get test-results summary --path "$result" | python3 -c '
+          import json
+          import sys
+
+          summary = json.load(sys.stdin)
+          passed, failed = summary.get("passedTests"), summary.get("failedTests")
+          if passed != 11 or failed != 0:
+              raise SystemExit(f"Expected eleven passing history tests, got {passed} passed and {failed} failed.")
+          print("::notice title=Easydict history regression tests::All eleven macOS XCTest regressions passed.")
+          '
+      - name: Run source preflight
+        run: python3 .agents/scripts/agent-preflight.py --base HEAD~3
 
       - name: Build the ad-hoc signed Release app
         run: |
@@ -51,7 +98,7 @@ jobs:
             -scheme Easydict \
             -configuration Release \
             -destination 'generic/platform=macOS' \
-            -derivedDataPath "$RUNNER_TEMP/EasydictBuild" \
+            -derivedDataPath "$EASYDICT_AGENT_DERIVED_DATA_PATH" \
             -xcconfig "$signing_config" \
             -onlyUsePackageVersionsFromResolvedFile \
             ARCHS=arm64 \
@@ -61,7 +108,7 @@ jobs:
             EASYDICT_RELEASE_PACKAGING=YES \
             EASYDICT_SKIP_SENTRY_UPLOAD=YES \
             ENABLE_DEBUG_DYLIB=NO
-          printf 'BUILT_APP=%s\n' "$RUNNER_TEMP/EasydictBuild/Build/Products/Release/Easydict.app" >> "$GITHUB_ENV"
+          printf 'BUILT_APP=%s\n' "$EASYDICT_AGENT_DERIVED_DATA_PATH/Build/Products/Release/Easydict.app" >> "$GITHUB_ENV"
 
       - name: Package and verify the app
         run: |
@@ -121,13 +168,6 @@ jobs:
           sizes = {"new": bundle_sizes(temp / os.environ["PACKAGE_NAME"], os.environ["APP_BUNDLE"])}
           print("::notice title=Easydict bundle sizes in bytes::" + json.dumps(sizes))
           PY
-
-      - name: Upload the app zip
-        uses: actions/upload-artifact@v7
-        with:
-          path: ${{ runner.temp }}/${{ env.PACKAGE_NAME }}
-          archive: false
-          if-no-files-found: error
 
       - name: Check startup, runtime data paths, and saved query history
         run: |
@@ -215,58 +255,9 @@ jobs:
           print("::notice title=Easydict history check::Real queries left saved history unchanged with the setting off and created a record with it on.")
           PY
 
-  history-tests:
-    runs-on: xcode-27
-    timeout-minutes: 90
-    steps:
-      - name: Check out the PR commit
-        uses: actions/checkout@v6
+      - name: Upload the app zip
+        uses: actions/upload-artifact@v7
         with:
-          ref: ${{ env.SOURCE_SHA }}
-          fetch-depth: 4
-          persist-credentials: false
-
-      - name: Test history navigation, deletion and restoration
-        shell: bash
-        run: |
-          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
-          result="$RUNNER_TEMP/EasydictHistoryTests.xcresult"
-          log="$RUNNER_TEMP/easydict-history-tests.log"
-          if ! .agents/scripts/agent-xcodebuild.sh test \
-            -testPlan Default -destination 'platform=macOS,arch=arm64' \
-            -parallel-testing-enabled NO -onlyUsePackageVersionsFromResolvedFile \
-            '-only-testing:EasydictTests/OCRStreamingTests/historyDisablesNewEntriesWhileRecordingIsOff()' \
-            '-only-testing:EasydictTests/OCRStreamingTests/historyKeepsCorrectedAutoSourceOnRetry()' \
-            '-only-testing:EasydictTests/OCRStreamingTests/explicitRetryOverridesAutoQueryPreference()' \
-            '-only-testing:EasydictTests/OCRStreamingTests/historyRejectsResultsForDifferentModel()' \
-            '-only-testing:EasydictTests/OCRStreamingTests/historyKeepsPartialTranslationAfterFailure()' \
-            '-only-testing:EasydictTests/OCRStreamingTests/historyKeepsStoppedTranslation()' \
-            '-only-testing:EasydictTests/OCRStreamingTests/historyKeepsNormalizedQueryText()' \
-            '-only-testing:EasydictTests/OCRStreamingTests/historyKeepsAutoTargetAcrossServiceRequests()' \
-            '-only-testing:EasydictTests/OCRStreamingTests/historySkipsIndividuallyDeletedRecord()' \
-            '-only-testing:EasydictTests/OCRStreamingTests/historyClearRejectsPendingOCR()' \
-            '-only-testing:EasydictTests/OCRStreamingTests/historyRecallsLastQueryAfterUnsubmittedDraft()' \
-            -resultBundlePath "$result" CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$log"; then
-            python3 - "$log" <<'PY'
-          import sys
-          from pathlib import Path
-
-          output = Path(sys.argv[1]).read_text(errors="replace").splitlines()
-          failures = [line.strip() for line in output if "error:" in line or "✘" in line]
-          for failure in failures[:8]:
-              print(f"::error title=History regression tests::{failure}")
-          PY
-            exit 1
-          fi
-          xcrun xcresulttool get test-results summary --path "$result" | python3 -c '
-          import json
-          import sys
-
-          summary = json.load(sys.stdin)
-          passed, failed = summary.get("passedTests"), summary.get("failedTests")
-          if passed != 11 or failed != 0:
-              raise SystemExit(f"Expected eleven passing history tests, got {passed} passed and {failed} failed.")
-          print("::notice title=Easydict history regression tests::All eleven macOS XCTest regressions passed.")
-          '
-      - name: Run source preflight
-        run: python3 .agents/scripts/agent-preflight.py --base HEAD~3
+          path: ${{ runner.temp }}/${{ env.PACKAGE_NAME }}
+          archive: false
+          if-no-files-found: error
