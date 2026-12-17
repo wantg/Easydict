@@ -9,7 +9,8 @@ permissions:
 
 env:
   DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
-  SOURCE_SHA: 91ec7df8c7c6a0f9f442163ed3da53248167162f
+  SOURCE_SHA: 3bc96ca291a632634bfee2eeeabb97811e0d4678
+  BASE_SHA: e16e0e63967df3cc9d89a3d58f92d8ad91a5e7e2
 
 jobs:
   build:
@@ -56,6 +57,9 @@ jobs:
             '-only-testing:EasydictTests/OCRStreamingTests/historySkipsIndividuallyDeletedRecord()' \
             '-only-testing:EasydictTests/OCRStreamingTests/historyClearRejectsPendingOCR()' \
             '-only-testing:EasydictTests/OCRStreamingTests/historyRecallsLastQueryAfterUnsubmittedDraft()' \
+            '-only-testing:EasydictTests/OCRStreamingTests/historyKeepsDeletedCursorBetweenNeighbors()' \
+            '-only-testing:EasydictTests/OCRStreamingTests/historyDedupKeepsLatestRawInput()' \
+            '-only-testing:EasydictTests/OCRStreamingTests/historyRestoresExpandedServiceForTargetChange()' \
             -resultBundlePath "$result" CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$log"; then
             python3 - "$log" <<'PY'
           import sys
@@ -74,12 +78,12 @@ jobs:
 
           summary = json.load(sys.stdin)
           passed, failed = summary.get("passedTests"), summary.get("failedTests")
-          if passed != 11 or failed != 0:
-              raise SystemExit(f"Expected eleven passing history tests, got {passed} passed and {failed} failed.")
-          print("::notice title=Easydict history regression tests::All eleven macOS XCTest regressions passed.")
+          if passed != 14 or failed != 0:
+              raise SystemExit(f"Expected fourteen passing history tests, got {passed} passed and {failed} failed.")
+          print("::notice title=Easydict history regression tests::All fourteen macOS XCTest regressions passed.")
           '
       - name: Run source preflight
-        run: python3 .agents/scripts/agent-preflight.py --base HEAD~3
+        run: python3 .agents/scripts/agent-preflight.py --base "$BASE_SHA"
 
       - name: Build the ad-hoc signed Release app
         run: |
