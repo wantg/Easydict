@@ -59,7 +59,7 @@ jobs:
             '-only-testing:EasydictTests/OCRStreamingTests/historyKeepsAutoTargetAcrossServiceRequests()' \
             '-only-testing:EasydictTests/OCRStreamingTests/historySkipsIndividuallyDeletedRecord()' \
             '-only-testing:EasydictTests/OCRStreamingTests/historyClearRejectsPendingOCR()' \
-            '-only-testing:EasydictTests/OCRStreamingTests/historyRecallsLastQueryAfterUnsubmittedDraft()' \
+            '-only-testing:EasydictTests/OCRStreamingTests/historyRecallsLastQueryAfterUnsubmittedTextEdits()' \
             '-only-testing:EasydictTests/OCRStreamingTests/historyKeepsDeletedCursorBetweenNeighbors()' \
             '-only-testing:EasydictTests/OCRStreamingTests/historyDedupKeepsLatestRawInput()' \
             '-only-testing:EasydictTests/OCRStreamingTests/historyRestoresExpandedServiceForTargetChange()' \
