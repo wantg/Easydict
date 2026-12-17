@@ -85,38 +85,6 @@ jobs:
           print("::notice title=Easydict history regression tests::All fifteen macOS XCTest regressions passed.")
           '
 
-      - name: Run full Default test plan
-        shell: bash
-        run: |
-          result="$RUNNER_TEMP/EasydictDefaultTests.xcresult"
-          log="$RUNNER_TEMP/easydict-default-tests.log"
-          if ! .agents/scripts/agent-xcodebuild.sh test \
-            -testPlan Default -destination 'platform=macOS,arch=arm64' \
-            -parallel-testing-enabled NO -onlyUsePackageVersionsFromResolvedFile \
-            -resultBundlePath "$result" CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$log"; then
-            python3 - "$log" <<'PY'
-          import sys
-          from pathlib import Path
-
-          output = Path(sys.argv[1]).read_text(errors="replace").splitlines()
-          failures = [line.strip() for line in output if "✘" in line]
-          failures += [line.strip() for line in output if ": error:" in line]
-          for failure in failures[:12]:
-              print(f"::error title=Default test plan::{failure}")
-          PY
-            exit 1
-          fi
-          xcrun xcresulttool get test-results summary --path "$result" | python3 -c '
-          import json
-          import sys
-
-          summary = json.load(sys.stdin)
-          passed, failed = summary.get("passedTests", 0), summary.get("failedTests")
-          if passed <= 15 or failed != 0:
-              raise SystemExit(f"Expected the full Default plan, got {passed} passed and {failed} failed.")
-          print(f"::notice title=Easydict full Default test plan::{passed} passed; {failed} failed.")
-          '
-
       - name: Run source preflight
         run: python3 .agents/scripts/agent-preflight.py --base "$BASE_SHA"
 
@@ -300,3 +268,35 @@ jobs:
           path: ${{ runner.temp }}/${{ env.PACKAGE_NAME }}
           archive: false
           if-no-files-found: error
+
+      - name: Run full Default test plan
+        shell: bash
+        run: |
+          result="$RUNNER_TEMP/EasydictDefaultTests.xcresult"
+          log="$RUNNER_TEMP/easydict-default-tests.log"
+          if ! .agents/scripts/agent-xcodebuild.sh test \
+            -testPlan Default -destination 'platform=macOS,arch=arm64' \
+            -parallel-testing-enabled NO -onlyUsePackageVersionsFromResolvedFile \
+            -resultBundlePath "$result" CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$log"; then
+            python3 - "$log" <<'PY'
+          import sys
+          from pathlib import Path
+
+          output = Path(sys.argv[1]).read_text(errors="replace").splitlines()
+          failures = [line.strip() for line in output if "✘" in line]
+          failures += [line.strip() for line in output if ": error:" in line]
+          for failure in failures[:12]:
+              print(f"::error title=Default test plan::{failure}")
+          PY
+            exit 1
+          fi
+          xcrun xcresulttool get test-results summary --path "$result" | python3 -c '
+          import json
+          import sys
+
+          summary = json.load(sys.stdin)
+          passed, failed = summary.get("passedTests", 0), summary.get("failedTests")
+          if passed <= 15 or failed != 0:
+              raise SystemExit(f"Expected the full Default plan, got {passed} passed and {failed} failed.")
+          print(f"::notice title=Easydict full Default test plan::{passed} passed; {failed} failed.")
+          '
