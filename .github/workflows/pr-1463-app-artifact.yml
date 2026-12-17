@@ -9,7 +9,7 @@ permissions:
 
 env:
   DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
-  SOURCE_SHA: a59a67aecc90b1e532f6e8f09f5d68ad1e9132db
+  SOURCE_SHA: d369fa07b7bcee013bddbda13cccac297df2ccdb
   BASE_SHA: e16e0e63967df3cc9d89a3d58f92d8ad91a5e7e2
 
 jobs:
@@ -27,7 +27,7 @@ jobs:
         uses: actions/checkout@v6
         with:
           ref: ${{ env.SOURCE_SHA }}
-          fetch-depth: 4
+          fetch-depth: 5
           persist-credentials: false
 
       - name: Check source and toolchain
@@ -60,13 +60,15 @@ jobs:
             '-only-testing:EasydictTests/OCRStreamingTests/historyKeepsDeletedCursorBetweenNeighbors()' \
             '-only-testing:EasydictTests/OCRStreamingTests/historyDedupKeepsLatestRawInput()' \
             '-only-testing:EasydictTests/OCRStreamingTests/historyRestoresExpandedServiceForTargetChange()' \
+            '-only-testing:EasydictTests/OCRStreamingTests/historyMatchesCanonicalQuerySpelling()' \
             -resultBundlePath "$result" CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$log"; then
             python3 - "$log" <<'PY'
           import sys
           from pathlib import Path
 
           output = Path(sys.argv[1]).read_text(errors="replace").splitlines()
-          failures = [line.strip() for line in output if "error:" in line or "✘" in line]
+          failures = [line.strip() for line in output if "✘" in line]
+          failures += [line.strip() for line in output if ": error:" in line]
           for failure in failures[:8]:
               print(f"::error title=History regression tests::{failure}")
           PY
@@ -78,9 +80,9 @@ jobs:
 
           summary = json.load(sys.stdin)
           passed, failed = summary.get("passedTests"), summary.get("failedTests")
-          if passed != 14 or failed != 0:
-              raise SystemExit(f"Expected fourteen passing history tests, got {passed} passed and {failed} failed.")
-          print("::notice title=Easydict history regression tests::All fourteen macOS XCTest regressions passed.")
+          if passed != 15 or failed != 0:
+              raise SystemExit(f"Expected fifteen passing history tests, got {passed} passed and {failed} failed.")
+          print("::notice title=Easydict history regression tests::All fifteen macOS XCTest regressions passed.")
           '
 
       - name: Run full Default test plan
@@ -88,7 +90,7 @@ jobs:
         run: |
           result="$RUNNER_TEMP/EasydictDefaultTests.xcresult"
           log="$RUNNER_TEMP/easydict-default-tests.log"
-          if ! .agents/scripts/agent-xcodebuild.sh test-without-building \
+          if ! .agents/scripts/agent-xcodebuild.sh test \
             -testPlan Default -destination 'platform=macOS,arch=arm64' \
             -parallel-testing-enabled NO -onlyUsePackageVersionsFromResolvedFile \
             -resultBundlePath "$result" CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$log"; then
@@ -97,7 +99,8 @@ jobs:
           from pathlib import Path
 
           output = Path(sys.argv[1]).read_text(errors="replace").splitlines()
-          failures = [line.strip() for line in output if "error:" in line or "✘" in line]
+          failures = [line.strip() for line in output if "✘" in line]
+          failures += [line.strip() for line in output if ": error:" in line]
           for failure in failures[:12]:
               print(f"::error title=Default test plan::{failure}")
           PY
@@ -109,7 +112,7 @@ jobs:
 
           summary = json.load(sys.stdin)
           passed, failed = summary.get("passedTests", 0), summary.get("failedTests")
-          if passed <= 14 or failed != 0:
+          if passed <= 15 or failed != 0:
               raise SystemExit(f"Expected the full Default plan, got {passed} passed and {failed} failed.")
           print(f"::notice title=Easydict full Default test plan::{passed} passed; {failed} failed.")
           '
