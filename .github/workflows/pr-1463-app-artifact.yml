@@ -35,7 +35,7 @@ jobs:
           git fetch --no-tags https://github.com/tisfeng/Easydict.git refs/heads/dev
           base_sha=$(git merge-base "$source_sha" FETCH_HEAD)
           printf 'SOURCE_SHA=%s\nBASE_SHA=%s\n' "$source_sha" "$base_sha" >> "$GITHUB_ENV"
-          printf 'Building source %s with base %s\n' "$source_sha" "$base_sha"
+          printf '::notice title=Easydict source revision::Building source %s with base %s\n' "$source_sha" "$base_sha"
           xcodebuild -version
           sw_vers -productVersion
           printf 'EASYDICT_AGENT_DERIVED_DATA_PATH=%s\n' "$RUNNER_TEMP/EasydictBuild" >> "$GITHUB_ENV"
