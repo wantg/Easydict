@@ -62,7 +62,7 @@ jobs:
             '-only-testing:EasydictTests/OCRStreamingTests/historyRecallsLastQueryAfterUnsubmittedTextEdits()' \
             '-only-testing:EasydictTests/OCRStreamingTests/historyKeepsDeletedCursorBetweenNeighbors()' \
             '-only-testing:EasydictTests/OCRStreamingTests/historyDedupKeepsLatestRawInput()' \
-            '-only-testing:EasydictTests/OCRStreamingTests/historyRestoresExpandedServiceForTargetChange()' \
+            '-only-testing:EasydictTests/OCRStreamingTests/historyRestoresFallbackServiceForTargetChange()' \
             '-only-testing:EasydictTests/OCRStreamingTests/historyMatchesCanonicalQuerySpelling()' \
             -resultBundlePath "$result" CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$log"; then
             python3 - "$log" <<'PY'
