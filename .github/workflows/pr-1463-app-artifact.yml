@@ -46,7 +46,8 @@ jobs:
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           result="$RUNNER_TEMP/EasydictHistoryTests.xcresult"
           log="$RUNNER_TEMP/easydict-history-tests.log"
-          if ! .agents/scripts/agent-xcodebuild.sh test \
+          status=0
+          .agents/scripts/agent-xcodebuild.sh test \
             -testPlan Default -destination 'platform=macOS,arch=arm64' \
             -parallel-testing-enabled NO -onlyUsePackageVersionsFromResolvedFile \
             '-only-testing:EasydictTests/OCRStreamingTests/historyDisablesNewEntriesWhileRecordingIsOff()' \
@@ -64,29 +65,43 @@ jobs:
             '-only-testing:EasydictTests/OCRStreamingTests/historyDedupKeepsLatestRawInput()' \
             '-only-testing:EasydictTests/OCRStreamingTests/historyRestoresFallbackServiceForTargetChange()' \
             '-only-testing:EasydictTests/OCRStreamingTests/historyMatchesCanonicalQuerySpelling()' \
-            -resultBundlePath "$result" CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$log"; then
+            -resultBundlePath "$result" CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$log" || status=$?
+          if [ "$status" -ne 0 ]; then
+            echo "::error title=History regression tests::The Xcode test wrapper exited with status $status."
             python3 - "$log" <<'PY'
           import sys
           from pathlib import Path
 
           output = Path(sys.argv[1]).read_text(errors="replace").splitlines()
-          failures = [line.strip() for line in output if "✘" in line]
-          failures += [line.strip() for line in output if ": error:" in line]
-          for failure in failures[:8]:
-              print(f"::error title=History regression tests::{failure}")
+          details = [line.strip() for line in output if "✘" in line or ": error:" in line]
+          details += [line.strip() for line in output if line.lstrip().startswith(
+              ("Project warnings:", "Failing build", "xcodebuild test:")
+          )]
+          if any(line.startswith("Failing build") for line in details):
+              details += [line.strip() for line in output if line.startswith("  ") and ": warning:" in line]
+          for detail in list(dict.fromkeys(details))[:12]:
+              print(f"::error title=History regression tests::{detail[:1200]}")
           PY
+          fi
+          if ! xcrun xcresulttool get test-results summary --path "$result" > "$RUNNER_TEMP/history-summary.json"; then
+            echo '::error title=History regression tests::Unable to read the XCTest result bundle.'
             exit 1
           fi
-          xcrun xcresulttool get test-results summary --path "$result" | python3 -c '
+          python3 -c '
           import json
           import sys
 
           summary = json.load(sys.stdin)
           passed, failed = summary.get("passedTests"), summary.get("failedTests")
           if passed != 15 or failed != 0:
-              raise SystemExit(f"Expected fifteen passing history tests, got {passed} passed and {failed} failed.")
+              print(f"::error title=History regression tests::Expected fifteen passing history tests, got {passed} passed and {failed} failed.")
+              for failure in summary.get("testFailures", [])[:5]:
+                  print(f"::error title=History regression tests::{json.dumps(failure, ensure_ascii=False)[:1200]}")
+              sys.exit(1)
+          if sys.argv[1] != "0":
+              sys.exit(int(sys.argv[1]))
           print("::notice title=Easydict history regression tests::All fifteen macOS XCTest regressions passed.")
-          '
+          ' "$status" < "$RUNNER_TEMP/history-summary.json"
 
       - name: Run source preflight
         run: python3 .agents/scripts/agent-preflight.py --base "$BASE_SHA"
